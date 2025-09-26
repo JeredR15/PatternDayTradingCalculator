@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pattern Day Trading Calculator</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    padding: 20px;
+    background-color: #f0f0f0;
+    color: #333;
+    transition: background 0.3s, color 0.3s;
+  }
+  h1 { margin-bottom: 10px; font-size: 1.8em; }
+  p.description { font-size: 14px; max-width: 700px; margin-bottom: 20px; line-height: 1.5; }
+  .form { margin-bottom: 20px; display: flex; flex-wrap: wrap; gap: 10px; }
+  label { margin-right: 10px; font-size: 14px; }
+  input { padding: 5px; font-size: 14px; }
+  button {
+    padding: 6px 12px;
+    border: none;
+    border-radius: 6px;
+    background: #007bff;
+    color: white;
+    cursor: pointer;
+  }
+  button:hover { background: #0056b3; }
+  table { border-collapse: collapse; width: 100%; margin-bottom: 20px; font-size: 14px; }
+  th, td { border: 1px solid #ccc; padding: 8px; text-align: center; }
+  th { background: #eaeaea; }
+  .positive { color: green; }
+  .negative { color: red; }
+  .status { padding: 10px; font-weight: bold; margin-bottom:10px; }
+  .status.safe { color: green; }
+  .status.warning { color: red; }
+  #netTotal { font-size: 18px; font-weight: bold; margin-bottom: 10px; }
+  .progress-container { width: 100%; background: #ddd; border-radius: 8px; overflow: hidden; margin-bottom: 15px; }
+  .progress-bar {
+    height: 20px;
+    width: 0%;
+    background: green;
+    text-align: center;
+    color: white;
+    font-size: 12px;
+    line-height: 20px;
+    transition: width 0.5s ease;
+  }
+  body.dark { background: #121212; color: #eee; }
+  body.dark table, body.dark th, body.dark td { border: 1px solid #555; }
+  body.dark th { background: #333; }
+  body.dark button { background: #444; }
+  body.dark button:hover { background: #666; }
+  body.dark .progress-container { background: #333; }
+  body.dark .progress-bar { background: #0f0; color: #000; }
+  .action-btn { padding: 3px 6px; font-size: 12px; margin-left: 5px; }
+  .charts-container { display: flex; gap: 20px; flex-wrap: wrap; margin-top: 20px; justify-content: space-between; }
+  canvas { flex: 1 1 48%; max-width: 48%; height: 250px; }
+  #nextTrade { margin-bottom: 15px; }
+  @media (max-width: 600px) {
+    .form { flex-direction: column; }
+    button { width: 100%; }
+    #netTotal { float: none; margin-top: 10px; }
+    .charts-container { flex-direction: column; }
+    canvas { max-width: 100%; flex: 1 1 100%; }
+  }
+</style>
+</head>
+<body>
+
+<h1>Pattern Day Trading Calculator</h1>
+<p class="description">
+Pattern Day Trading (PDT) rules are designed to protect traders from excessive risk by limiting the number of day trades you can make in a short period if your account balance is below $25,000. A "day trade" is defined as buying and selling (or selling short and covering) the same security on the same trading day.  
+This website helps you track your trades, visualize PDT usage, calculate net profits, and know when it's safe to trade again. By entering your trades, you can avoid getting flagged for violating the PDT rule. The charts display trades per week and net profit over time, giving you a clear picture of your trading activity. Stay informed and trade safely!
+</p>
+
+<div class="form">
+  <label>Date: <input type="date" id="tradeDate"></label>
+  <label>Profit/Loss ($): <input type="number" id="tradeAmount" step="0.01" placeholder="Optional"></label>
+  <button onclick="addTrade()">Add Trade</button>
+  <button onclick="clearTrades()">Clear All Trades</button>
+  <button onclick="toggleDarkMode()">Toggle Dark Mode</button>
+</div>
+
+<div class="progress-container">
+  <div id="progressBar" class="progress-bar">0 / 4</div>
+</div>
+
+<div id="nextTrade" class="status"></div>
+<div id="netTotal">Net Total: $0.00</div>
+
+<table>
+  <thead>
+    <tr>
+      <th>#</th>
+      <th>Date</th>
+      <th>Profit/Loss ($)</th>
+      <th>Actions</th>
+    </tr>
+  </thead>
+  <tbody id="tradeList"></tbody>
+</table>
+
+<div class="charts-container">
+  <canvas id="pdtChart"></canvas>
+  <canvas id="profitChart"></canvas>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+let trades = [];
+let pdtChart, profitChart;
+let countdownInterval;
+
+// Helper to parse date as local time (avoids timezone shift)
+function parseLocalDate(input) {
+  const parts = input.split('-');
+  return new Date(parts[0], parts[1]-1, parts[2]);
+}
+
+// Load trades
+window.onload = () => {
+  const saved = localStorage.getItem("trades");
+  if (saved) {
+    trades = JSON.parse(saved);
+    trades.forEach(t => t.date = new Date(t.date));
+    renderTrades();
+  }
+};
+
+function saveTrades() { localStorage.setItem("trades", JSON.stringify(trades)); }
+
+function addBusinessDays(date, days) {
+  const result = new Date(date);
+  let added = 0;
+  while(added < days) {
+    result.setDate(result.getDate() + 1);
+    if(result.getDay() !== 0 && result.getDay() !== 6) added++;
+  }
+  return result;
+}
+
+function addTrade() {
+  const dateInput = document.getElementById("tradeDate").value;
+  if (!dateInput) return alert("Please select a date.");
+  const amountInput = parseFloat(document.getElementById("tradeAmount").value) || 0;
+  trades.push({ date: parseLocalDate(dateInput), amount: amountInput });
+  saveTrades();
+  renderTrades();
+}
+
+function clearTrades() {
+  if(confirm("Are you sure?")) {
+    trades = [];
+    saveTrades();
+    renderTrades();
+  }
+}
+
+function editTrade(index) {
+  const trade = trades[index];
+  const newDate = prompt("Edit Date (YYYY-MM-DD):", trade.date.toISOString().slice(0,10));
+  if(!newDate) return;
+  const newAmount = parseFloat(prompt("Edit Profit/Loss ($):", trade.amount)) || 0;
+  trade.date = parseLocalDate(newDate);
+  trade.amount = newAmount;
+  saveTrades();
+  renderTrades();
+}
+
+function deleteTrade(index) {
+  if(confirm("Delete this trade?")) {
+    trades.splice(index,1);
+    saveTrades();
+    renderTrades();
+  }
+}
+
+function renderTrades() {
+  const list = document.getElementById("tradeList");
+  const nextTradeDiv = document.getElementById("nextTrade");
+  const netTotalDiv = document.getElementById("netTotal");
+  const progressBar = document.getElementById("progressBar");
+  list.innerHTML = "";
+  nextTradeDiv.innerHTML = "";
+
+  trades.forEach((trade,index)=>{
+    const row = document.createElement("tr");
+    row.className = trade.amount>0?"positive":(trade.amount<0?"negative":"");
+    row.innerHTML = `
+      <td>${index+1}</td>
+      <td>${trade.date.toLocaleDateString()}</td>
+      <td>${trade.amount.toFixed(2)}</td>
+      <td>
+        <button class="action-btn" onclick="editTrade(${index})">Edit</button>
+        <button class="action-btn" onclick="deleteTrade(${index})">Delete</button>
+      </td>`;
+    list.appendChild(row);
+  });
+
+  const total = trades.reduce((sum,t)=>sum+t.amount,0);
+  netTotalDiv.textContent = `Net Total: $${total.toFixed(2)}`;
+  netTotalDiv.style.color = total>=0?"green":"red";
+
+  // --- PDT Progress Bar ---
+  const businessWindow = 5; // 5 business days
+  let maxTrades = 0;
+  let nextAllowed = null;
+
+  trades.forEach(t=>{
+    const windowStart = new Date(t.date);
+    const windowEnd = addBusinessDays(windowStart,businessWindow);
+    const count = trades.filter(trade=>trade.date>=windowStart && trade.date<windowEnd).length;
+    if(count>maxTrades) maxTrades=count;
+    if(count>=4 && !nextAllowed) nextAllowed=addBusinessDays(windowStart,businessWindow+1);
+  });
+
+  const percent = Math.min((maxTrades/4)*100,100);
+  progressBar.style.width = percent+"%";
+  progressBar.textContent=`${Math.min(maxTrades,4)} / 4`;
+
+  if(countdownInterval) clearInterval(countdownInterval);
+
+  if(nextAllowed){
+    function updateCountdown() {
+      const now = new Date();
+      const diffMs = nextAllowed - now;
+      if(diffMs>0){
+        const diffDays = Math.floor(diffMs/(1000*60*60*24));
+        const diffHours = Math.floor((diffMs/(1000*60*60))%24);
+        const diffMinutes = Math.floor((diffMs/(1000*60))%60);
+        const diffSeconds = Math.floor((diffMs/1000)%60);
+        nextTradeDiv.textContent=`⚠️ PDT limit reached! Next safe trade: ${nextAllowed.toLocaleDateString()} (${diffDays}d ${diffHours}h ${diffMinutes}m ${diffSeconds}s remaining)`;
+        nextTradeDiv.className="status warning";
+      } else {
+        nextTradeDiv.textContent="✅ You can trade safely today.";
+        nextTradeDiv.className="status safe";
+      }
+    }
+    updateCountdown();
+    countdownInterval = setInterval(updateCountdown,1000);
+  } else {
+    nextTradeDiv.textContent="✅ You can trade safely today.";
+    nextTradeDiv.className="status safe";
+  }
+
+  renderCharts();
+}
+
+function renderCharts() {
+  const weekMap = {};
+  trades.forEach(t=>{
+    const d = new Date(t.date);
+    const day = d.getDay();
+    const diff = d.getDate() - day + (day===0?-6:1);
+    const weekStart = new Date(d.setDate(diff));
+    const key = weekStart.toISOString().slice(0,10);
+    weekMap[key] = (weekMap[key]||0)+1;
+  });
+  const sortedWeeks = Object.keys(weekMap).sort();
+  const weekData = sortedWeeks.map(k=>weekMap[k]);
+
+  let cumulative=0;
+  const profitData=trades.map(t=>{ cumulative+=t.amount; return cumulative; });
+  const labelsProfit=trades.map(t=>t.date.toLocaleDateString());
+
+  const ctx1=document.getElementById("pdtChart").getContext("2d");
+  if(pdtChart) pdtChart.destroy();
+  pdtChart=new Chart(ctx1,{
+    type:"bar",
+    data:{ labels:sortedWeeks, datasets:[{label:"Trades per Week", data:weekData, backgroundColor:"rgba(54,162,235,0.7)"}] },
+    options:{
+      responsive:true,
+      plugins:{legend:{display:true}, tooltip:{mode:"index", intersect:false}},
+      scales:{y:{beginAtZero:true, ticks:{font:{size:14}}}, x:{ticks:{font:{size:12}}}},
+      animation:{duration:800,easing:"easeOutQuart"}
+    }
+  });
+
+  const ctx2=document.getElementById("profitChart").getContext("2d");
+  if(profitChart) profitChart.destroy();
+  profitChart=new Chart(ctx2,{
+    type:"line",
+    data:{ labels:labelsProfit, datasets:[{label:"Net Profit Over Time", data:profitData, fill:false, borderColor:"green", tension:0.3, pointRadius:4}] },
+    options:{
+      responsive:true,
+      plugins:{legend:{display:true}, tooltip:{mode:"index", intersect:false}},
+      scales:{y:{beginAtZero:false, ticks:{font:{size:14}}}, x:{ticks:{font:{size:12}}}},
+      animation:{duration:800,easing:"easeOutQuart"}
+    }
+  });
+}
+
+function toggleDarkMode(){ document.body.classList.toggle("dark"); }
+</script>
+</body>
+</html>
